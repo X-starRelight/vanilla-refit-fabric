@@ -104,32 +104,24 @@ public final class FaceUvMath {
     }
 
     /**
-     * 把模板面 4 顶点 (target 平面坐标, 按 quad 顶点顺序) 的 UV 重映射到源面 UV 空间。
+     * 把模板面 4 顶点的 UV 重映射到源面 UV 空间。
      *
-     * <p>每个顶点坐标参数为长度 4、每项 {@code double[]{a,b}} 的顶点数组；同一对的两个参数
-     * （如 {@code ta}/{@code tb}）携带相同的顶点数据，实现从第一参数取首分量、第二参数取次分量
-     * 组成平面点：target 点 = {@code (ta[i][0], tb[i][1])}，源面点 = {@code (sa[i][0], sb[i][1])}，
-     * 源 UV = {@code (su[i][0], sv[i][1])}。
-     *
-     * @param ta target 平面第一轴向的 4 顶点坐标（长度 4，每项 {@code double[]{a,b}}）
-     * @param tb target 平面第二轴向的 4 顶点坐标（与 {@code ta} 同数据，长度 4，每项 {@code double[]{a,b}}）
-     * @param sa 源面第一轴向的 4 顶点坐标（同序，长度 4，每项 {@code double[]{a,b}}）
-     * @param sb 源面第二轴向的 4 顶点坐标（与 {@code sa} 同数据，长度 4，每项 {@code double[]{a,b}}）
-     * @param su 源面 4 顶点的 UV（图集坐标或 0..16，长度 4，每项 {@code double[]{u,v}}）
-     * @param sv 源面 4 顶点的 UV（与 {@code su} 同数据，长度 4，每项 {@code double[]{u,v}}）
-     * @param absolute {@code true} = 绝对映射（直接用原始坐标拟合，要求 target 面落在源面范围内）；
-     *                 {@code false} = 相对映射（双方各自按各自 min/max 归一化到 0..1 后再拟合）
-     * @return 长度 4 的 {@code double[][]}，每项 {@code {u,v}}，与输入顶点同序；拟合失败（共线）返回 {@code null}
+     * @param target 模板面 4 顶点平面坐标（按 quad 顶点顺序），每项 {@code double[]{a,b}}
+     * @param source 源面同两轴 4 顶点坐标（同序），每项 {@code double[]{a,b}}
+     * @param sourceUv 源面 4 顶点 UV（图集坐标或 0..16），每项 {@code double[]{u,v}}
+     * @param absolute {@code true} = 绝对映射（原始坐标直接拟合）；{@code false} = 相对映射
+     *                 （双方各自按 min/max 归一到 0..1 拟合后，结果再还原回源 UV 范围）
+     * @return 长度 4 的 {@code double[][]}，每项 {@code {u,v}} 与输入同序；拟合失败（共线）返回 {@code null}
      */
-    public static double[][] mapFace(double[][] ta, double[][] tb, double[][] sa, double[][] sb,
-                                     double[][] su, double[][] sv, boolean absolute) {
-        // 从每对参数各取一个分量，得到 6 个长度 4 的标量数组
-        double[] targetA = component(ta, 0);
-        double[] targetB = component(tb, 1);
-        double[] sourceA = component(sa, 0);
-        double[] sourceB = component(sb, 1);
-        double[] u = component(su, 0);
-        double[] v = component(sv, 1);
+    public static double[][] mapFace(double[][] target, double[][] source, double[][] sourceUv,
+                                     boolean absolute) {
+        // 提取 6 个长度 4 的标量数组：target/source 平面两轴坐标与源 UV 两分量
+        double[] targetA = component(target, 0);
+        double[] targetB = component(target, 1);
+        double[] sourceA = component(source, 0);
+        double[] sourceB = component(source, 1);
+        double[] u = component(sourceUv, 0);
+        double[] v = component(sourceUv, 1);
 
         if (absolute) {
             // 绝对映射：target 平面坐标直接拟合到源 UV（用前 3 个顶点），再在全部 4 点上求值

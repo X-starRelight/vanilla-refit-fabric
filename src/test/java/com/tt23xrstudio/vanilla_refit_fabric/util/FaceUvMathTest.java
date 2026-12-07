@@ -16,8 +16,7 @@ import org.junit.jupiter.api.Test;
  * <p>这些函数把玻璃/栏杆模板面的顶点坐标重映射到方块原始模型面的 UV 空间，
  * 必须在任意资源包（含重绘布局的 PBR 包）下都得到正确 UV，故对数值精度敏感。
  *
- * <p>{@code mapFace} 的每个顶点坐标参数均为长度 4、每项 {@code double[]{a,b}} 的顶点数组，
- * 同一对的两个参数携带相同的顶点数据（实现从第一参数取首分量、第二参数取次分量组成点）。
+ * <p>{@code mapFace} 的顶点参数均为长度 4、每项 {@code double[]{a,b}}（UV 为 {@code {u,v}}）的顶点数组。
  */
 class FaceUvMathTest {
 
@@ -110,17 +109,14 @@ class FaceUvMathTest {
      */
     @Test
     void mapFaceAbsoluteIdentityReturnsSourceUvs() {
-        // target 平面坐标（4 顶点，按 quad 顺序；ta/tb 携带相同的 {a,b} 顶点数据）
-        double[][] ta = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-        double[][] tb = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+        // target 平面坐标（4 顶点，按 quad 顺序）
+        double[][] target = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
         // source 平面坐标与 target 完全一致
-        double[][] sa = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-        double[][] sb = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-        // source UV：u = 2a + b, v = a + 3b（su/sv 携带相同的 {u,v} 顶点数据）
-        double[][] su = {{0, 0}, {2, 1}, {3, 4}, {1, 3}};
-        double[][] sv = {{0, 0}, {2, 1}, {3, 4}, {1, 3}};
+        double[][] source = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+        // source UV：u = 2a + b, v = a + 3b
+        double[][] sourceUv = {{0, 0}, {2, 1}, {3, 4}, {1, 3}};
 
-        double[][] out = FaceUvMath.mapFace(ta, tb, sa, sb, su, sv, true);
+        double[][] out = FaceUvMath.mapFace(target, source, sourceUv, true);
 
         assertNotNull(out);
         assertEquals(4, out.length);
@@ -137,16 +133,13 @@ class FaceUvMathTest {
     @Test
     void mapFaceRelativeScalingMapsProportionally() {
         // target：单位正方形（原点）
-        double[][] ta = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-        double[][] tb = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+        double[][] target = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
         // source：2x2 正方形，位于 (4,4)（是 target 的两倍大且带偏移）
-        double[][] sa = {{4, 4}, {6, 4}, {6, 6}, {4, 6}};
-        double[][] sb = {{4, 4}, {6, 4}, {6, 6}, {4, 6}};
+        double[][] source = {{4, 4}, {6, 4}, {6, 6}, {4, 6}};
         // source UV 区间 [8,16] x [8,16]
-        double[][] su = {{8, 8}, {16, 8}, {16, 16}, {8, 16}};
-        double[][] sv = {{8, 8}, {16, 8}, {16, 16}, {8, 16}};
+        double[][] sourceUv = {{8, 8}, {16, 8}, {16, 16}, {8, 16}};
 
-        double[][] out = FaceUvMath.mapFace(ta, tb, sa, sb, su, sv, false);
+        double[][] out = FaceUvMath.mapFace(target, source, sourceUv, false);
 
         assertNotNull(out);
         assertEquals(4, out.length);
@@ -162,26 +155,20 @@ class FaceUvMathTest {
     @Test
     void mapFaceReturnsNullOnDegenerateInput() {
         // 三点共线：(0,0) (1,1) (2,2)
-        double[][] ta = {{0, 0}, {1, 1}, {2, 2}, {3, 3}};
-        double[][] tb = {{0, 0}, {1, 1}, {2, 2}, {3, 3}};
-        double[][] sa = {{0, 0}, {1, 1}, {2, 2}, {3, 3}};
-        double[][] sb = {{0, 0}, {1, 1}, {2, 2}, {3, 3}};
-        double[][] su = {{0, 0}, {4, 4}, {8, 8}, {12, 12}};
-        double[][] sv = {{0, 0}, {4, 4}, {8, 8}, {12, 12}};
+        double[][] target = {{0, 0}, {1, 1}, {2, 2}, {3, 3}};
+        double[][] source = {{0, 0}, {1, 1}, {2, 2}, {3, 3}};
+        double[][] sourceUv = {{0, 0}, {4, 4}, {8, 8}, {12, 12}};
 
-        assertNull(FaceUvMath.mapFace(ta, tb, sa, sb, su, sv, true));
+        assertNull(FaceUvMath.mapFace(target, source, sourceUv, true));
     }
 
     /** source 平面三点共线（相对映射的拟合源退化）时返回 null。 */
     @Test
     void mapFaceRelativeReturnsNullOnCollinearSource() {
-        double[][] ta = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-        double[][] tb = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-        double[][] sa = {{0, 0}, {1, 1}, {2, 2}, {3, 3}};
-        double[][] sb = {{0, 0}, {1, 1}, {2, 2}, {3, 3}};
-        double[][] su = {{0, 0}, {4, 4}, {8, 8}, {12, 12}};
-        double[][] sv = {{0, 0}, {4, 4}, {8, 8}, {12, 12}};
+        double[][] target = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+        double[][] source = {{0, 0}, {1, 1}, {2, 2}, {3, 3}};
+        double[][] sourceUv = {{0, 0}, {4, 4}, {8, 8}, {12, 12}};
 
-        assertNull(FaceUvMath.mapFace(ta, tb, sa, sb, su, sv, false));
+        assertNull(FaceUvMath.mapFace(target, source, sourceUv, false));
     }
 }
