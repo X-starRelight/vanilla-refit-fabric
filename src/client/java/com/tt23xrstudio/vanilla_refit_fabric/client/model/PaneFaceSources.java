@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.client.resources.model.ModelBaker;
 import net.minecraft.client.resources.model.ResolvedModel;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
@@ -70,6 +71,8 @@ public final class PaneFaceSources {
     public static void register(ModelLoadingPlugin.Context context) {
         SOURCES.clear();
         List<String> resolved = new ArrayList<>();
+        // 打蜡与未打蜡的铜栏杆解析到同一份 *_side 模型：按模型 id 复用载体，只烘一份
+        Map<Identifier, Holder> holders = new java.util.HashMap<>();
         for (Block block : BuiltInRegistries.BLOCK) {
             if (!PaneCornerSupport.isSupportedPaneBlock(block)) {
                 continue;
@@ -85,8 +88,8 @@ public final class PaneFaceSources {
                 continue;   // 两个候选都不存在：这块方块没有可用的源面
             }
             SOURCES.put(blockId, new Entry(
-                    sideId == null ? null : addModel(context, sideId),
-                    sideAltId == null ? null : addModel(context, sideAltId)));
+                    sideId == null ? null : addModel(context, sideId, holders),
+                    sideAltId == null ? null : addModel(context, sideAltId, holders)));
             resolved.add(path + " -> " + shortPath(sideId) + "+" + shortPath(sideAltId));
         }
         // 常驻诊断日志：材质包自带 / 删改 *_side 模型时，先看这里登记上了没有
@@ -164,10 +167,16 @@ public final class PaneFaceSources {
         return id == null ? "-" : id.getPath();
     }
 
-    /** 登记一个额外模型并返回它的载体。 */
-    private static Holder addModel(ModelLoadingPlugin.Context context, Identifier id) {
+    /** 登记一个额外模型并返回它的载体；同一模型 id 在一次重载里只登记、烘焙一次。 */
+    private static Holder addModel(ModelLoadingPlugin.Context context, Identifier id,
+                                   Map<Identifier, Holder> holders) {
+        Holder existing = holders.get(id);
+        if (existing != null) {
+            return existing;
+        }
         Holder holder = new Holder(id);
-        context.addModel(ExtraModelKey.<Baked>create(), holder);
+        holders.put(id, holder);
+        context.addModel(ExtraModelKey.<Baked>create(() -> "vanilla_refit:pane_face/" + id.getPath()), holder);
         return holder;
     }
 
@@ -178,10 +187,25 @@ public final class PaneFaceSources {
     /**
      * 一个源模型的烘焙结果：按几何朝向分好桶的原样一份 + 绕 y 轴 90° 一份（2 × 6 桶）。
      *
-     * <p>顶点位置（模型空间 0..16）、图集 UV、sprite 都是原版烘焙器的成品，烘焙期一次扫描
-     * 分桶后不再变：{@link PaneBakedModel} 只读不改，查询期直接取桶。
+     * <p>顶点位置（方块空间 0..1，{@code PaneOriginalUv#planePoints} 消费时乘 16 换算到
+     * 模型单位）、图集 UV、sprite 都是原版烘焙器的成品，烘焙期一次扫描分桶后不再变：
+     * {@link PaneBakedModel} 只读不改，查询期直接取桶。
      */
     private record Baked(Map<Direction, List<BakedQuad>> plain, Map<Direction, List<BakedQuad>> rotated) {
+    }
+
+    /** 源模型烘出来的面是否用了缺失贴图（含坏 parent 退化的 MissingCuboidModel）。 */
+    private static boolean hasMissingSprite(QuadCollection collection) {
+        if (collection == null) {
+            return false;
+        }
+        Identifier missing = MissingTextureAtlasSprite.getLocation();
+        for (BakedQuad quad : collection.getAll()) {
+            if (missing.equals(quad.materialInfo().sprite().contents().name())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 烘焙期把一份几何按 {@link QuadFacing} 算出的朝向分成 6 桶；列表为不可变拷贝。 */
@@ -221,6 +245,13 @@ public final class PaneFaceSources {
                 TextureSlots slots = model.getTopTextureSlots();
                 QuadCollection plain = model.bakeTopGeometry(slots, baker, PanePieceModels.NO_ROTATION);
                 QuadCollection turned = model.bakeTopGeometry(slots, baker, PanePieceModels.ROT_Y_90);
+                if (hasMissingSprite(plain) || hasMissingSprite(turned)) {
+                    // 坏 parent 退化成 MissingCuboidModel、或引用了当前资源栈里不存在的贴图：
+                    // 模型文件“存在”也能烘出几何，必须按缺失贴图识别，否则部件会被摊成紫黑格
+                    VanillaRefitFabric.LOGGER.warn("[原版精修/模型] PaneFaceSources: 源模型 {} 引用了缺失贴图，"
+                            + "该方块的部件 UV 改走原有换图路径", id);
+                    return null;
+                }
                 Baked baked = new Baked(bucketByFacing(plain), bucketByFacing(turned));
                 this.value = baked;
                 return baked;

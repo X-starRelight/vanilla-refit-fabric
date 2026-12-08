@@ -1,4 +1,4 @@
-﻿{
+{
   "parent": "vanilla_refit_fabric:block/pane_stick_bars",
   "textures": {
     "pane": "minecraft:block/weathered_copper_bars",
