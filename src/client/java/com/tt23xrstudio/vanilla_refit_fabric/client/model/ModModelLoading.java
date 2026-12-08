@@ -118,7 +118,8 @@ public final class ModModelLoading {
         }
         // 玻璃板 / 铁栏杆：12 个部件按状态拼装（一个实例服务全部状态）
         if (PaneCornerSupport.isSupportedPaneBlock(block)) {
-            return PANE_WRAPPERS.computeIfAbsent(model, ModModelLoading::wrapPane);
+            Identifier blockId = BuiltInRegistries.BLOCK.getKey(block);
+            return PANE_WRAPPERS.computeIfAbsent(model, delegate -> wrapPane(delegate, blockId));
         }
         // 竖直台阶 / 竖直楼梯：模板几何 + 目标贴图
         if (state.hasProperty(ModBlockStateProperties.MODE)) {
@@ -244,8 +245,8 @@ public final class ModModelLoading {
      * <p>认不出大面 / 断面贴图（资源包改了棍模型）时保持原样，只警告一次的语义交给
      * 重复调用自然形成（同一批模型只会走到这里一次）。
      */
-    private static BlockStateModel wrapPane(BlockStateModel model) {
-        PaneBakedModel wrapped = PaneBakedModel.create(model);
+    private static BlockStateModel wrapPane(BlockStateModel model, Identifier blockId) {
+        PaneBakedModel wrapped = PaneBakedModel.create(model, blockId);
         if (wrapped == null) {
             VanillaRefitFabric.LOGGER.warn("[原版精修/模型] 玻璃板/铁栏杆的棍模型认不出大面或断面贴图，退回原版外观");
             return model;
