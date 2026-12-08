@@ -1,5 +1,6 @@
 package com.tt23xrstudio.vanilla_refit_fabric.client.model;
 
+import com.tt23xrstudio.vanilla_refit_fabric.VanillaRefitFabric;
 import com.tt23xrstudio.vanilla_refit_fabric.util.PaneCornerSupport;
 import java.util.ArrayList;
 import java.util.List;
@@ -54,6 +55,7 @@ public final class PaneFaceSources {
     /** 每次资源重载开头：重新解析并登记本命名空间所有 {@code *_bars} 的源模型。 */
     public static void register(ModelLoadingPlugin.Context context) {
         SOURCES.clear();
+        List<String> resolved = new ArrayList<>();
         for (Block block : BuiltInRegistries.BLOCK) {
             if (!PaneCornerSupport.isSupportedPaneBlock(block)) {
                 continue;
@@ -71,7 +73,11 @@ public final class PaneFaceSources {
             SOURCES.put(blockId, new Entry(
                     sideId == null ? null : addModel(context, sideId),
                     sideAltId == null ? null : addModel(context, sideAltId)));
+            resolved.add(path + " -> " + shortPath(sideId) + "+" + shortPath(sideAltId));
         }
+        // 常驻诊断日志：材质包自带 / 删改 *_side 模型时，先看这里登记上了没有
+        VanillaRefitFabric.LOGGER.info("[原版精修/模型] PaneFaceSources: registered {} bars blocks: {}",
+                SOURCES.size(), resolved);
     }
 
     /**
@@ -118,12 +124,13 @@ public final class PaneFaceSources {
 
     /** 候选模型 id：{@code minecraft:block/<path><suffix>}；打蜡栏杆的候选不存在时去掉 {@code waxed_} 前缀重试。 */
     private static Identifier resolveModelId(String path, String suffix) {
-        Identifier candidate = Identifier.withDefaultNamespace(path + suffix);
+        Identifier candidate = Identifier.fromNamespaceAndPath("minecraft", "block/" + path + suffix);
         if (exists(candidate)) {
             return candidate;
         }
         if (path.startsWith("waxed_")) {
-            Identifier unwaxed = Identifier.withDefaultNamespace(path.substring("waxed_".length()) + suffix);
+            Identifier unwaxed = Identifier.fromNamespaceAndPath("minecraft",
+                    "block/" + path.substring("waxed_".length()) + suffix);
             if (exists(unwaxed)) {
                 return unwaxed;
             }
@@ -131,9 +138,22 @@ public final class PaneFaceSources {
         return null;
     }
 
-    /** 该模型文件在当前资源栈里存不存在（材质包自带的同名模型因此能被认出来）。 */
-    private static boolean exists(Identifier id) {
-        return Minecraft.getInstance().getResourceManager().getResource(id).isPresent();
+    /**
+     * 该模型文件在当前资源栈里存不存在。
+     *
+     * <p>模型 id 不是资源 id：{@code minecraft:block/iron_bars_side} 对应的资源是
+     * {@code assets/minecraft/models/block/iron_bars_side.json}，即资源 id
+     * {@code minecraft:models/block/iron_bars_side.json}。
+     */
+    private static boolean exists(Identifier modelId) {
+        return Minecraft.getInstance().getResourceManager()
+                .getResource(modelId.withPath(path -> "models/" + path + ".json"))
+                .isPresent();
+    }
+
+    /** 模型 id → 日志用的短路径（该候选不存在时记 {@code "-"}）。 */
+    private static String shortPath(Identifier id) {
+        return id == null ? "-" : id.getPath();
     }
 
     /** 登记一个额外模型并返回它的载体。 */
