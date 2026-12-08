@@ -3,6 +3,7 @@ package com.tt23xrstudio.vanilla_refit_fabric.client.model;
 import com.tt23xrstudio.vanilla_refit_fabric.VanillaRefitFabric;
 import com.tt23xrstudio.vanilla_refit_fabric.util.PaneCornerSupport;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -39,7 +40,8 @@ import net.fabricmc.fabric.api.client.model.loading.v1.UnbakedExtraModel;
  * {@code waxed_} 前缀重试。两个候选都不存在就整块方块跳过。
  *
  * <p>烘焙顺序没有保证（额外模型晚于方块模型），{@link Holder} 用 volatile 存结果：
- * {@link #faces} 在重载期间查到未登记 / 未烘好就返回 {@code null}，调用方退回旧路径。
+ * {@link #faces} 在重载期间查到未登记 / 未烘好就返回 {@code null}，调用方退回旧路径；
+ * 材质包的源模型本身坏掉时烘焙被兜住（见 {@link Holder#bake}），同样走这条 null 回退。
  */
 public final class PaneFaceSources {
 
@@ -48,6 +50,18 @@ public final class PaneFaceSources {
      * 每次资源重载开头由 {@link #register} 清空重建。
      */
     private static final Map<Identifier, Entry> SOURCES = new ConcurrentHashMap<>();
+
+    /** {@link #faces} 的方向下标：北（side 原样）。 */
+    static final int DIR_NORTH = 0;
+
+    /** {@link #faces} 的方向下标：东（side 转 90°）。 */
+    static final int DIR_EAST = 1;
+
+    /** {@link #faces} 的方向下标：南（side_alt 原样）。 */
+    static final int DIR_SOUTH = 2;
+
+    /** {@link #faces} 的方向下标：西（side_alt 转 90°）。 */
+    static final int DIR_WEST = 3;
 
     private PaneFaceSources() {
     }
@@ -83,22 +97,26 @@ public final class PaneFaceSources {
     /**
      * 取该方块某个方向的源面四边形。
      *
+     * <p>每帧热路径：分桶在烘焙期做完（见 {@link Holder#bake}），这里只查表——零分配、不重算朝向。
+     *
      * @param blockId 方块 id（{@code BuiltInRegistries.BLOCK.getKey}）
-     * @param dir 0=北（side 原样）、1=东（side 转 90°）、2=南（side_alt 原样）、3=西（side_alt 转 90°）
+     * @param dir {@link #DIR_NORTH} / {@link #DIR_EAST} / {@link #DIR_SOUTH} / {@link #DIR_WEST}
      * @param facing 只留几何朝向等于它的 quad（用 {@link QuadFacing} 按顶点算——烘焙按 cullface
      *               分桶，不写 cullface 的面在“无剔除”桶里，{@code direction()} 认不准）
      * @return 过滤后的面；方块未登记 / 该方向源模型缺失 / 烘焙未完成 / {@code dir} 越界返回
-     *         {@code null}，登记了但没有匹配面返回空表
+     *         {@code null}，登记了但没有匹配面返回空表。<b>列表是共享只读的</b>（烘焙期定型），
+     *         调用方不得修改
      */
     public static List<BakedQuad> faces(Identifier blockId, int dir, Direction facing) {
-        if (facing == null || dir < 0 || dir > 3) {
+        if (facing == null || dir < DIR_NORTH || dir > DIR_WEST) {
             return null;
         }
         Entry entry = SOURCES.get(blockId);
         if (entry == null) {
             return null;
         }
-        Holder holder = dir < 2 ? entry.side() : entry.sideAlt();
+        boolean useSideAlt = dir == DIR_SOUTH || dir == DIR_WEST;
+        Holder holder = useSideAlt ? entry.sideAlt() : entry.side;
         if (holder == null) {
             return null;
         }
@@ -106,20 +124,10 @@ public final class PaneFaceSources {
         if (baked == null) {
             return null;
         }
-        QuadCollection collection = (dir & 1) == 0 ? baked.plain() : baked.rotated();
-        if (collection == null) {
-            return null;
-        }
-        List<BakedQuad> matched = null;
-        for (BakedQuad quad : collection.getAll()) {
-            if (QuadFacing.of(quad) == facing) {
-                if (matched == null) {
-                    matched = new ArrayList<>(4);
-                }
-                matched.add(quad);
-            }
-        }
-        return matched == null ? List.of() : matched;
+        boolean rotated = dir == DIR_EAST || dir == DIR_WEST;
+        Map<Direction, List<BakedQuad>> buckets = rotated ? baked.rotated() : baked.plain();
+        List<BakedQuad> quads = buckets.get(facing);
+        return quads == null ? List.of() : quads;
     }
 
     /** 候选模型 id：{@code minecraft:block/<path><suffix>}；打蜡栏杆的候选不存在时去掉 {@code waxed_} 前缀重试。 */
@@ -168,12 +176,27 @@ public final class PaneFaceSources {
     }
 
     /**
-     * 一个源模型的烘焙结果：原样一份 + 绕 y 轴 90° 一份。
+     * 一个源模型的烘焙结果：按几何朝向分好桶的原样一份 + 绕 y 轴 90° 一份（2 × 6 桶）。
      *
-     * <p>两个 {@link QuadCollection} 都是原版烘焙器的成品：顶点位置（模型空间 0..16）、
-     * 图集 UV、sprite 都已定型，{@link PaneBakedModel} 只读不改。
+     * <p>顶点位置（模型空间 0..16）、图集 UV、sprite 都是原版烘焙器的成品，烘焙期一次扫描
+     * 分桶后不再变：{@link PaneBakedModel} 只读不改，查询期直接取桶。
      */
-    private record Baked(QuadCollection plain, QuadCollection rotated) {
+    private record Baked(Map<Direction, List<BakedQuad>> plain, Map<Direction, List<BakedQuad>> rotated) {
+    }
+
+    /** 烘焙期把一份几何按 {@link QuadFacing} 算出的朝向分成 6 桶；列表为不可变拷贝。 */
+    private static Map<Direction, List<BakedQuad>> bucketByFacing(QuadCollection collection) {
+        EnumMap<Direction, List<BakedQuad>> buckets = new EnumMap<>(Direction.class);
+        if (collection != null) {
+            for (BakedQuad quad : collection.getAll()) {
+                Direction facing = QuadFacing.of(quad);
+                if (facing != null) {
+                    buckets.computeIfAbsent(facing, key -> new ArrayList<>(4)).add(quad);
+                }
+            }
+            buckets.replaceAll((key, quads) -> List.copyOf(quads));
+        }
+        return buckets;
     }
 
     /** @see Baked */
@@ -193,13 +216,21 @@ public final class PaneFaceSources {
 
         @Override
         public Baked bake(ModelBaker baker) {
-            ResolvedModel model = baker.getModel(id);
-            TextureSlots slots = model.getTopTextureSlots();
-            QuadCollection plain = model.bakeTopGeometry(slots, baker, PanePieceModels.NO_ROTATION);
-            QuadCollection turned = model.bakeTopGeometry(slots, baker, PanePieceModels.ROT_Y_90);
-            Baked baked = new Baked(plain, turned);
-            this.value = baked;
-            return baked;
+            try {
+                ResolvedModel model = baker.getModel(id);
+                TextureSlots slots = model.getTopTextureSlots();
+                QuadCollection plain = model.bakeTopGeometry(slots, baker, PanePieceModels.NO_ROTATION);
+                QuadCollection turned = model.bakeTopGeometry(slots, baker, PanePieceModels.ROT_Y_90);
+                Baked baked = new Baked(bucketByFacing(plain), bucketByFacing(turned));
+                this.value = baked;
+                return baked;
+            } catch (Exception exception) {
+                // 材质包的 *_side 模型坏了也只影响本功能：value 留 null（faces 返回 null → 退回旧换图路径），
+                // 绝不能让纯装饰性功能拖垮资源重载
+                VanillaRefitFabric.LOGGER.warn("[原版精修/模型] PaneFaceSources: 源模型 {} 烘焙失败，"
+                        + "该方块的部件 UV 改走原有换图路径", id, exception);
+                return null;
+            }
         }
     }
 }
