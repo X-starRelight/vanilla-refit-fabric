@@ -46,6 +46,7 @@ public final class FaceUvMath {
 
     /**
      * 判断区间 {@code [lo, hi]} 是否包含于 {@code [srcLo, srcHi]}，两端各带 {@code 1e-6} 容差。
+     * 假定 {@code lo <= hi} 且 {@code srcLo <= srcHi}；区间倒置属于调用方的错误。
      */
     public static boolean isSubset(double lo, double hi, double srcLo, double srcHi) {
         return lo >= srcLo - TOLERANCE && hi <= srcHi + TOLERANCE;
@@ -109,59 +110,30 @@ public final class FaceUvMath {
      * @param target 模板面 4 顶点平面坐标（按 quad 顶点顺序），每项 {@code double[]{a,b}}
      * @param source 源面同两轴 4 顶点坐标（同序），每项 {@code double[]{a,b}}
      * @param sourceUv 源面 4 顶点 UV（图集坐标或 0..16），每项 {@code double[]{u,v}}
-     * @param absolute {@code true} = 绝对映射（原始坐标直接拟合）；{@code false} = 相对映射
-     *                 （双方各自按 min/max 归一到 0..1 拟合后，结果再还原回源 UV 范围）
+     * @param absolute {@code true} = 绝对映射：拟合源面 UV 函数（源面原始平面坐标 -&gt; 源 UV），
+     *                 再在模板面顶点位置求值——模板面落在源面内部时得到源 UV 的子区域
+     *                 （要求模板面是源面的子集，否则会外插）；{@code false} = 相对映射：
+     *                 双方平面坐标各自按 min/max 归一到 0..1 后拟合，按包围盒比例映射
      * @return 长度 4 的 {@code double[][]}，每项 {@code {u,v}} 与输入同序；拟合失败（共线）返回 {@code null}
      */
     public static double[][] mapFace(double[][] target, double[][] source, double[][] sourceUv,
                                      boolean absolute) {
-        // 提取 6 个长度 4 的标量数组：target/source 平面两轴坐标与源 UV 两分量
-        double[] targetA = component(target, 0);
-        double[] targetB = component(target, 1);
-        double[] sourceA = component(source, 0);
-        double[] sourceB = component(source, 1);
-        double[] u = component(sourceUv, 0);
-        double[] v = component(sourceUv, 1);
-
-        if (absolute) {
-            // 绝对映射：target 平面坐标直接拟合到源 UV（用前 3 个顶点），再在全部 4 点上求值
-            double[] f = fit(point(targetA, targetB, 0), point(targetA, targetB, 1),
-                    point(targetA, targetB, 2), point(u, v, 0), point(u, v, 1), point(u, v, 2));
-            if (f == null) {
-                return null;
-            }
-            double[][] out = new double[4][2];
-            for (int i = 0; i < 4; i++) {
-                out[i] = eval(f, point(targetA, targetB, i));
-            }
-            return out;
+        // 两分支共用 fit -> null 检查 -> eval 骨架，只差坐标系：绝对用原始坐标，相对用归一化平面坐标
+        double[][] from = source;
+        double[][] to = target;
+        if (!absolute) {
+            from = normalizePlane(source);
+            to = normalizePlane(target);
         }
-
-        // 相对映射：6 个数组各自归一化到 0..1，源面点 -> 源 UV 拟合，再在归一化的 target 点上求值
-        double[] taN = normalize(targetA);
-        double[] tbN = normalize(targetB);
-        double[] saN = normalize(sourceA);
-        double[] sbN = normalize(sourceB);
-        double[] suN = normalize(u);
-        double[] svN = normalize(v);
-
-        double[] f = fit(point(saN, sbN, 0), point(saN, sbN, 1), point(saN, sbN, 2),
-                point(suN, svN, 0), point(suN, svN, 1), point(suN, svN, 2));
+        // 拟合源面 UV 函数：源面平面坐标 -> 源 UV（前 3 个顶点），UV 始终用原始值
+        double[] f = fit(from[0], from[1], from[2], sourceUv[0], sourceUv[1], sourceUv[2]);
         if (f == null) {
             return null;
         }
-
-        // 求值结果是归一化 UV，还原到源 UV 的原始区间
-        double uMin = Arrays.stream(u).min().orElse(0);
-        double uMax = Arrays.stream(u).max().orElse(0);
-        double vMin = Arrays.stream(v).min().orElse(0);
-        double vMax = Arrays.stream(v).max().orElse(0);
+        // 在模板面顶点上求值：绝对即源面 UV 函数在模板位置的子区域，相对即归一化比例映射
         double[][] out = new double[4][2];
         for (int i = 0; i < 4; i++) {
-            double[] p = eval(f, point(taN, tbN, i));
-            out[i] = new double[] {
-                    p[0] * (uMax - uMin) + uMin,
-                    p[1] * (vMax - vMin) + vMin};
+            out[i] = eval(f, to[i]);
         }
         return out;
     }
@@ -175,9 +147,15 @@ public final class FaceUvMath {
         return out;
     }
 
-    /** 由两个标量数组在第 {@code i} 位组成平面点。 */
-    private static double[] point(double[] a, double[] b, int i) {
-        return new double[] {a[i], b[i]};
+    /** 逐轴把顶点坐标按 min/max 归一到 0..1（相对映射的平面坐标系）。 */
+    private static double[][] normalizePlane(double[][] verts) {
+        double[] a = normalize(component(verts, 0));
+        double[] b = normalize(component(verts, 1));
+        double[][] out = new double[verts.length][2];
+        for (int i = 0; i < verts.length; i++) {
+            out[i] = new double[] {a[i], b[i]};
+        }
+        return out;
     }
 
     /** 用 {@link #fit} 的返回值在点 {@code t} 上求仿射像。 */

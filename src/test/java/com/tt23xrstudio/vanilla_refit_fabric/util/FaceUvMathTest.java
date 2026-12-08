@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.tt23xrstudio.vanilla_refit_fabric.util.FaceUvMath.FaceKind;
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -149,6 +150,43 @@ class FaceUvMathTest {
         assertArrayEquals(new double[] {16, 8}, out[1], EPS);
         assertArrayEquals(new double[] {16, 16}, out[2], EPS);
         assertArrayEquals(new double[] {8, 16}, out[3], EPS);
+    }
+
+    /**
+     * 绝对映射回归测试：模板面严格落在源面内部时，应映射到源 UV 的子区域，而非整面复制。
+     *
+     * <p>场景（玻璃下半条带）：target 矩形 x7..9 × y0..8（下半），source 矩形 x7..9 × y0..16（全高）。
+     * 顶点顺序统一为 左下、右下、右上、左上（y 向下时的 quad 顺序）：
+     * source = (7,0) (9,0) (9,16) (7,16)；target = (7,0) (9,0) (9,8) (7,8)。
+     * sourceUv = u8..16 × v0..16。
+     *
+     * <p>绝对映射 = 源面 UV 函数在模板面位置求值 -> 下半子区域 v0..8；
+     * 相对映射 = 按包围盒归一化，target 高度只有 source 一半 -> 拉伸到整个 v0..16。
+     * 两者必须不同，且绝对结果不能是 sourceUv 的原样复制。
+     */
+    @Test
+    void mapFaceAbsoluteMapsToSubRegionInsideSource() {
+        double[][] target = {{7, 0}, {9, 0}, {9, 8}, {7, 8}};
+        double[][] source = {{7, 0}, {9, 0}, {9, 16}, {7, 16}};
+        double[][] sourceUv = {{8, 0}, {16, 0}, {16, 16}, {8, 16}};
+
+        double[][] abs = FaceUvMath.mapFace(target, source, sourceUv, true);
+        double[][] rel = FaceUvMath.mapFace(target, source, sourceUv, false);
+
+        assertNotNull(abs);
+        assertNotNull(rel);
+        // 绝对：下半条带 -> 源 UV 的下半 v0..8（不是 sourceUv 整面复制）
+        assertArrayEquals(new double[] {8, 0}, abs[0], EPS);
+        assertArrayEquals(new double[] {16, 0}, abs[1], EPS);
+        assertArrayEquals(new double[] {16, 8}, abs[2], EPS);
+        assertArrayEquals(new double[] {8, 8}, abs[3], EPS);
+        // 相对：归一化后 target 高度一半拉伸到 source 全高 -> 整个源 UV v0..16
+        assertArrayEquals(new double[] {8, 0}, rel[0], EPS);
+        assertArrayEquals(new double[] {16, 0}, rel[1], EPS);
+        assertArrayEquals(new double[] {16, 16}, rel[2], EPS);
+        assertArrayEquals(new double[] {8, 16}, rel[3], EPS);
+        // 两种模式在此场景下必须给出不同结果
+        assertFalse(Arrays.deepEquals(abs, rel));
     }
 
     /** target 三点共线（退化输入）时拟合失败，绝对映射应返回 null。 */
