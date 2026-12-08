@@ -1,17 +1,23 @@
 # Vanilla Refit Fabric（原版精修）
 
+![Logo](./icon.png)
+
 Vanilla Refit Fabric（原版精修）是一个 Fabric Mod，在原版基础上做建筑形态扩展与细节打磨：新增竖半砖、竖楼梯、混合半砖三种建筑形态，并为台阶、楼梯、火把、灯笼、栅栏、墙、玻璃板、铁栏杆、铁砧等原版方块附带一批体验调整。所有新增形态由方块状态控制且默认关闭——中途加入不会改变存档中已放置的方块，卸载后世界中的方块退回原版外观，不会丢失。
 
 ## 基本信息
 
 | 项 | 值 |
 |---|---|
-| 模组 id | `vanilla_refit_fabric` |
-| 支持版本 | 26.2 Fabric |
-| 运行环境 | 客户端与服务端均可 |
-| 配置文件 | `config/vanilla_refit_fabric.json` |
-| 构建 | Gradle（`./gradlew build`） |
-| 许可 | MIT |
+| Mod ID | `vanilla_refit_fabric` |
+| 包名 | `com.tt23xrstudio.icroot` |
+| 开发者 | tt23xrstudio |
+| Minecraft | 26.2 |
+| Fabric Loader | >= 0.19.0 |
+| Fabric API | 0.160.0+26.2 |
+| Java | 25 |
+| 构建 | Gradle + fabric-loom |
+
+注意：本版本为移植版。原版为 [vanilla-refit](https://github.com/btsdhz/vanilla-refit)
 
 ## 特性
 
