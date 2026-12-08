@@ -199,10 +199,12 @@ public final class PaneBakedModel extends WrapperBlockStateModel {
                 break;
             }
         }
-        // 条带面且模板面落在源面范围内才做绝对映射：按位置取源 UV 的子区域；
-        // 其余（大面、跨出源面的角片条带）按包围盒归一化做相对映射
-        boolean absolute = targetKind == FaceUvMath.FaceKind.STRIP
-                && FaceUvMath.isSubset(min(targetPlane, 0), max(targetPlane, 0),
+        // 模板面整个落在源面范围内才做绝对映射：按位置取源 UV 的子区域。
+        // 这同样适用于大面——下半片（y0-8）落在源面（y0-16）内，绝对映射正好取源图下半区，
+        // 与旧路径在贴图布局未变时的取值一致；若改用相对映射会把整张纹理压进每半片，
+        // 上下两片重复同一张图（竖纹/横杆被压扁、中缝错位）。
+        // 只有跨出源面的面（如角片条带 x8-16 超出源条带 x7-9）才退回包围盒归一化相对映射。
+        boolean absolute = FaceUvMath.isSubset(min(targetPlane, 0), max(targetPlane, 0),
                         min(sourcePlane, 0), max(sourcePlane, 0))
                 && FaceUvMath.isSubset(min(targetPlane, 1), max(targetPlane, 1),
                         min(sourcePlane, 1), max(sourcePlane, 1));
