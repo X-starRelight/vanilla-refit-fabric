@@ -189,10 +189,10 @@ class FaceUvMathTest {
         assertFalse(Arrays.deepEquals(abs, rel));
     }
 
-    /** target 三点共线（退化输入）时拟合失败，绝对映射应返回 null。 */
+    /** source 三点共线（退化输入）时拟合失败，绝对映射应返回 null。 */
     @Test
     void mapFaceReturnsNullOnDegenerateInput() {
-        // 三点共线：(0,0) (1,1) (2,2)
+        // source 三点共线：(0,0) (1,1) (2,2)
         double[][] target = {{0, 0}, {1, 1}, {2, 2}, {3, 3}};
         double[][] source = {{0, 0}, {1, 1}, {2, 2}, {3, 3}};
         double[][] sourceUv = {{0, 0}, {4, 4}, {8, 8}, {12, 12}};
