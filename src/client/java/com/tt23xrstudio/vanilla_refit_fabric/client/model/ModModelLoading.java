@@ -93,6 +93,8 @@ public final class ModModelLoading {
             ctx.modifyBlockModelAfterBake().register(ModelModifier.OVERRIDE_PHASE, ModModelLoading::afterBake);
             // 玻璃板 / 铁栏杆：8 个部件模板登记为要额外烘焙的模型（blockstate 不再引用它们）
             PanePieceModels.register(ctx);
+            // 栏杆：原始 side / side_alt 模型登记为额外烘焙（PBR 材质包下部件 UV 重映的源面）
+            PaneFaceSources.register(ctx);
         });
     }
 

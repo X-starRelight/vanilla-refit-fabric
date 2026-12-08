@@ -60,12 +60,12 @@ public final class PanePieceModels {
     /** 唯一模板下标 → 载体；{@link #register} 里填满。 */
     private static final Holder[] HOLDERS = new Holder[UNIQUE_TEMPLATES.size()];
 
-    /** 无旋转：模型状态接口全默认方法，空实现即“原样烘焙”。 */
-    private static final ModelState NO_ROTATION = new ModelState() {
+    /** 无旋转：模型状态接口全默认方法，空实现即“原样烘焙”。包内可见，{@link PaneFaceSources} 复用。 */
+    static final ModelState NO_ROTATION = new ModelState() {
     };
 
-    /** 绕 y 轴 90°：原版 blockstate 里 {@code "y": 90} 的同一份语义（北 → 东）。 */
-    private static final ModelState ROT_Y_90 = Variant.SimpleModelState.DEFAULT.withY(Quadrant.R90).asModelState();
+    /** 绕 y 轴 90°：原版 blockstate 里 {@code "y": 90} 的同一份语义（北 → 东）。包内可见，{@link PaneFaceSources} 复用。 */
+    static final ModelState ROT_Y_90 = Variant.SimpleModelState.DEFAULT.withY(Quadrant.R90).asModelState();
 
     /** 模板自带的两张贴图（玻璃大面 / 玻璃顶断面），用来认每个 quad 该换成哪张目标图。 */
     private static volatile TemplateSprites templateSprites;
