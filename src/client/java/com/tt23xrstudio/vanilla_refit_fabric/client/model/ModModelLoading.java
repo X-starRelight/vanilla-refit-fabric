@@ -65,14 +65,15 @@ public final class ModModelLoading {
     private static final Map<BlockState, BlockStateModel.UnbakedRoot> TEMPLATE_ROOTS = new ConcurrentHashMap<>();
 
     /**
-     * 玻璃板 / 铁栏杆：被包装的模型 → 共享的那个 {@link PaneBakedModel}。
+     * 玻璃板 / 铁栏杆：被包装的模型 + 方块 id → 共享的那个 {@link PaneBakedModel}。
      *
      * <p>blockstate 只留一个变体，所以同一块方块的 8,192 个状态共用同一份被包装模型；
-     * 这里用恒等映射保证「一块材质 = 一个包装实例」，不会按状态刷出几千份。
+     * 这里用「模型 + 方块 id」作键保证「一块材质 = 一个包装实例」，不会按状态刷出几千份。
+     * 键里必须带方块 id：资源包可能让两块方块共用同一份烘焙模型，而包装实例里嵌了 blockId，
+     * 混用会把一块方块的源模型面套到另一块上。
      * 每次资源重载开头清空（模型对象随重载作废）。
      */
-    private static final Map<BlockStateModel, BlockStateModel> PANE_WRAPPERS =
-            java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
+    private static final Map<PaneKey, BlockStateModel> PANE_WRAPPERS = new ConcurrentHashMap<>();
 
     /** 模板缺失只提示一次的方块（每次重载清空）。 */
     private static final Set<Identifier> MISSING_LOGGED = ConcurrentHashMap.newKeySet();
@@ -119,7 +120,8 @@ public final class ModModelLoading {
         // 玻璃板 / 铁栏杆：12 个部件按状态拼装（一个实例服务全部状态）
         if (PaneCornerSupport.isSupportedPaneBlock(block)) {
             Identifier blockId = BuiltInRegistries.BLOCK.getKey(block);
-            return PANE_WRAPPERS.computeIfAbsent(model, delegate -> wrapPane(delegate, blockId));
+            return PANE_WRAPPERS.computeIfAbsent(new PaneKey(model, blockId),
+                    key -> wrapPane(key.model(), key.blockId()));
         }
         // 竖直台阶 / 竖直楼梯：模板几何 + 目标贴图
         if (state.hasProperty(ModBlockStateProperties.MODE)) {
@@ -244,6 +246,7 @@ public final class ModModelLoading {
      *
      * <p>认不出大面 / 断面贴图（资源包改了棍模型）时保持原样，只警告一次的语义交给
      * 重复调用自然形成（同一批模型只会走到这里一次）。
+     * {@code blockId} 是方块注册表 id，用于解析原始 {@code *_side} / {@code *_side_alt} 源模型。
      */
     private static BlockStateModel wrapPane(BlockStateModel model, Identifier blockId) {
         PaneBakedModel wrapped = PaneBakedModel.create(model, blockId);
@@ -252,6 +255,10 @@ public final class ModModelLoading {
             return model;
         }
         return wrapped;
+    }
+
+    /** 玻璃板包装缓存键：模型 + 方块 id（包装实例里嵌了 blockId，两块共用一份模型时不能混用）。 */
+    private record PaneKey(BlockStateModel model, Identifier blockId) {
     }
 
     /** 该方块是否由运行时接管竖形态模型（手工特例、模板载体、本模组自己的方块都不接管）。 */

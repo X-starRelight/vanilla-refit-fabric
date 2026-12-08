@@ -1,12 +1,10 @@
 package com.tt23xrstudio.vanilla_refit_fabric.client.model;
 
-import com.tt23xrstudio.vanilla_refit_fabric.util.FaceUvMath;
 import com.tt23xrstudio.vanilla_refit_fabric.util.PaneCornerSupport;
 import com.tt23xrstudio.vanilla_refit_fabric.util.SlabOffset;
 import com.tt23xrstudio.vanilla_refit_fabric.util.SlabSupport;
 import java.util.List;
 import java.util.function.Predicate;
-import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -49,23 +47,23 @@ public final class PaneBakedModel extends WrapperBlockStateModel {
     private final boolean forceTranslucent;
     /** 材料标记：棍（被包装的模型）自己那份，逐 quad 铺到部件上。 */
     private final int materialFlags;
-    /** 被包装方块在注册表里的 id；按它查询原始模型（{@code block/<name>_side} 等）的源面。 */
-    private final Identifier blockId;
     /**
      * 单贴图目标才走“原始模型面 UV 重映”新路径：栏杆的大面与断面是同一张图（引用相等），
      * 玻璃板的大面/断面是两张不同的图。玻璃板继续走已验证的旧路径，外观不变。
      */
-    private final boolean originalUv;
+    private final boolean useOriginalModelUv;
+    /** 原始模型面 UV 重映器；双贴图目标（玻璃板）为 {@code null}，入口处直接短路到旧路径。 */
+    private final PaneOriginalUv originalUv;
 
     private PaneBakedModel(BlockStateModel delegate, ModelSprites sprites, Identifier blockId) {
         super(delegate);
-        this.blockId = blockId;
         this.targetPane = sprites.side();
         this.targetEdge = sprites.top() != null ? sprites.top() : sprites.bottom();
         this.particle = delegate.particleMaterial();
         this.forceTranslucent = particle.forceTranslucent();
         this.materialFlags = delegate.materialFlags();
-        this.originalUv = sprites.side() == sprites.top() && sprites.side() == sprites.bottom();
+        this.useOriginalModelUv = sprites.side() == sprites.top() && sprites.side() == sprites.bottom();
+        this.originalUv = useOriginalModelUv ? new PaneOriginalUv(blockId, forceTranslucent) : null;
     }
 
     /**
@@ -75,6 +73,8 @@ public final class PaneBakedModel extends WrapperBlockStateModel {
      * <p>不在这里查部件模板：模板是“额外模型”，烘焙晚于方块模型，
      * 包装发生时它们还没烘好（{@link PanePieceModels#templateSprites()} 还是 null）。
      * 模板在渲染期懒取——那时所有烘焙必然已完成。
+     *
+     * @param blockId 方块注册表 id，用于解析原始 {@code *_side} / {@code *_side_alt} 源模型
      */
     public static PaneBakedModel create(BlockStateModel delegate, Identifier blockId) {
         ModelSprites sprites = ModelSprites.of(delegate);
@@ -144,7 +144,7 @@ public final class PaneBakedModel extends WrapperBlockStateModel {
                 emitter.cullFace(null);
                 emitter.fromBakedQuad(quad);
                 // 单贴图目标（栏杆）优先按方块原始模型的面重映 UV；玻璃板与任何解析失败退回旧路径
-                if (!applyOriginalUv(emitter, quad, piece)) {
+                if (originalUv == null || !originalUv.apply(emitter, quad, piece, i)) {
                     // 26.2：模板 quad 的 UV 已是图集坐标——换图必须把 UV 从旧图区域重映到新图区域
                     // （materialBake 是“单位 UV → 图集”的映射，对图集坐标再乘一遍会飞出贴图变成纯色）
                     QuadRetexture.apply(emitter, quad, source, target, forceTranslucent);
@@ -154,140 +154,6 @@ public final class PaneBakedModel extends WrapperBlockStateModel {
                 emitter.emit();
             }
         }
-    }
-
-    /**
-     * 把模板 quad 的 UV 重映到方块原始模型（{@code block/<name>_side} / {@code _side_alt}）同朝向的面上。
-     *
-     * <p>只服务单贴图目标（栏杆）：原版栏杆贴图的 UV 布局是给“整面”设计的，旧路径按玻璃模板的
-     * 相对区域换图，PBR 材质包重画布局后部件会采到空白 / 半截区域。这里改为直接查资源栈里实际
-     * 生效的原版模型面（材质包自带模型时取包的），把源面的 UV 函数按位置映射到模板面上。
-     *
-     * <p>任何一环拿不到（源模型未登记 / 未烘好、该朝向没有源面、角片水平面、拟合退化）都返回
-     * {@code false}，调用方退回旧的 {@link QuadRetexture} 路径；玻璃板在入口处直接返回 false。
-     */
-    private boolean applyOriginalUv(QuadEmitter emitter, BakedQuad quad, int piece) {
-        if (!originalUv) {
-            return false;
-        }
-        Direction facing = QuadFacing.of(quad);
-        if (facing == null) {
-            return false;
-        }
-        int dir = sourceDir(piece, facing);
-        if (dir < 0) {
-            return false;   // 角片的水平面保持模板设计（含 rot90 的 1:1 条带映射）
-        }
-        List<BakedQuad> sources = PaneFaceSources.faces(blockId, dir, facing);
-        if (sources == null || sources.isEmpty()) {
-            return false;   // 未登记 / 未烘好 / 该朝向没有源面：都退回旧路径
-        }
-        double[][] targetPlane = planePoints(quad, facing);
-        FaceUvMath.FaceKind targetKind = classify(targetPlane);
-        BakedQuad source = null;
-        double[][] sourcePlane = null;
-        // 优先同类面型（BROAD / STRIP）；没有同类就用该朝向的第一个源面
-        for (BakedQuad candidate : sources) {
-            double[][] plane = planePoints(candidate, facing);
-            if (source == null) {
-                source = candidate;
-                sourcePlane = plane;
-            }
-            if (classify(plane) == targetKind) {
-                source = candidate;
-                sourcePlane = plane;
-                break;
-            }
-        }
-        // 模板面整个落在源面范围内才做绝对映射：按位置取源 UV 的子区域。
-        // 这同样适用于大面——下半片（y0-8）落在源面（y0-16）内，绝对映射正好取源图下半区，
-        // 与旧路径在贴图布局未变时的取值一致；若改用相对映射会把整张纹理压进每半片，
-        // 上下两片重复同一张图（竖纹/横杆被压扁、中缝错位）。
-        // 只有跨出源面的面（如角片条带 x8-16 超出源条带 x7-9）才退回包围盒归一化相对映射。
-        boolean absolute = FaceUvMath.isSubset(min(targetPlane, 0), max(targetPlane, 0),
-                        min(sourcePlane, 0), max(sourcePlane, 0))
-                && FaceUvMath.isSubset(min(targetPlane, 1), max(targetPlane, 1),
-                        min(sourcePlane, 1), max(sourcePlane, 1));
-        double[][] uvs = FaceUvMath.mapFace(targetPlane, sourcePlane, uvPoints(source), absolute);
-        if (uvs == null) {
-            return false;   // 源面三点共线（退化模型）：退回旧路径
-        }
-        for (int i = 0; i < 4; i++) {
-            emitter.uv(i, (float) uvs[i][0], (float) uvs[i][1]);
-        }
-        emitter.postMaterialBake(new Material.Baked(source.materialInfo().sprite(), forceTranslucent));
-        return true;
-    }
-
-    /**
-     * 部件 / 朝向 → {@link PaneFaceSources} 的方向下标；角片水平面不需要源面，返回 {@code -1}。
-     *
-     * <p>部件下标 0-3 是下半北东南西、4-7 是上半同序；角片 8-11 为东北 / 东南 / 西南 / 西北，
-     * 竖直面统一按北 / 南源模型取样（东北 / 西北 → 北，东南 / 西南 → 南），具体是源模型的哪张
-     * 面仍由 quad 自己的几何朝向决定。
-     */
-    private static int sourceDir(int piece, Direction facing) {
-        if (piece < 8) {
-            return piece & 3;
-        }
-        if (facing == Direction.UP || facing == Direction.DOWN) {
-            return -1;
-        }
-        return piece == 8 || piece == 11 ? PaneFaceSources.DIR_NORTH : PaneFaceSources.DIR_SOUTH;
-    }
-
-    /**
-     * 按朝向取 quad 所在平面的两个轴坐标，单位换算到模型单位 0..16。
-     *
-     * <p>26.2 烘焙出的 {@link BakedQuad#position(int)} 是 0..1 的方块空间坐标（{@code FaceBakery}
-     * 里除以 16），而 {@link FaceUvMath} 的面型阈值（6 单位）与包含判断都按 0..16 设计，
-     * 所以这里统一放大 16 倍；模板面与源面用同一套换算，映射结果不受影响。
-     */
-    private static double[][] planePoints(BakedQuad quad, Direction facing) {
-        double[][] out = new double[4][2];
-        for (int i = 0; i < 4; i++) {
-            var p = quad.position(i);
-            out[i] = switch (facing) {
-                case NORTH, SOUTH -> new double[] {p.x() * 16.0, p.y() * 16.0};
-                case EAST, WEST -> new double[] {p.z() * 16.0, p.y() * 16.0};
-                default -> new double[] {p.x() * 16.0, p.z() * 16.0};   // UP / DOWN
-            };
-        }
-        return out;
-    }
-
-    /** 源面 4 顶点 UV（图集坐标，原样使用，不做归一化）。 */
-    private static double[][] uvPoints(BakedQuad quad) {
-        double[][] out = new double[4][2];
-        for (int i = 0; i < 4; i++) {
-            long packed = quad.packedUV(i);
-            out[i] = new double[] {UVPair.unpackU(packed), UVPair.unpackV(packed)};
-        }
-        return out;
-    }
-
-    private static FaceUvMath.FaceKind classify(double[][] plane) {
-        return FaceUvMath.classify(extent(plane, 0), extent(plane, 1));
-    }
-
-    private static double extent(double[][] plane, int axis) {
-        return max(plane, axis) - min(plane, axis);
-    }
-
-    private static double min(double[][] plane, int axis) {
-        double min = Double.POSITIVE_INFINITY;
-        for (double[] point : plane) {
-            min = Math.min(min, point[axis]);
-        }
-        return min;
-    }
-
-    private static double max(double[][] plane, int axis) {
-        double max = Double.NEGATIVE_INFINITY;
-        for (double[] point : plane) {
-            max = Math.max(max, point[axis]);
-        }
-        return max;
     }
 
     @Override
